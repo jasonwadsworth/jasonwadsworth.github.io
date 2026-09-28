@@ -2,12 +2,27 @@
 layout: default
 ---
 
+{% assign updated_posts = site.posts | where_exp: "post", "post.last_modified_at != nil" | sort: "last_modified_at" | reverse %}
+{% if updated_posts.size > 0 %}
+<section class="recently-updated" aria-labelledby="recently-updated-heading">
+    <h2 id="recently-updated-heading">Recently updated</h2>
+    <ul>
+        {% for post in updated_posts limit:3 %}
+        <li>
+            <a href="{{ site.baseurl }}{{ post.url }}">{{ post.title }}</a>
+            <span class="date">Updated <time datetime="{{ post.last_modified_at | date_to_xmlschema }}">{{ post.last_modified_at | date: "%B %-d, %Y" }}</time></span>
+        </li>
+        {% endfor %}
+    </ul>
+</section>
+{% endif %}
+
 <div class="posts">
     {% for post in site.posts %}
     <article class="post">
         <p>&nbsp;</p>
         <div class="date small">
-            Written on {{ post.date | date: "%B %e, %Y" }}
+            {% include post-dates.html post=post %}
         </div>
         <h1><a href="{{ site.baseurl }}{{ post.url }}">{{ post.title }}</a></h1>
 

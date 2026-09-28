@@ -138,6 +138,30 @@ img {
     font-size: 10pt;
 }
 
+.updated-date {
+  display: block;
+  color: $pink;
+}
+
+.recently-updated, .post-update {
+  margin: 30px 0;
+  padding: 16px 20px;
+  border-left: 2px solid $pink;
+  background: $bg-raised;
+  border-radius: 0 8px 8px 0;
+}
+
+.recently-updated {
+  h2 { margin-top: 0; }
+  ul { margin-bottom: 0; }
+  .date { display: block; }
+}
+
+.post-update p {
+  margin-bottom: 0;
+  font-size: 16px;
+}
+
 // Specify the color of the selection
 ::-moz-selection {
   color: #1b0a12;

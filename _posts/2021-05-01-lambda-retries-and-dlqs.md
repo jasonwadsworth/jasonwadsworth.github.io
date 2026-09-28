@@ -1,6 +1,8 @@
 ---
 layout: post
 title: Lambda Retries and Dead Letter Queues
+last_modified_at: 2026-09-25
+update_summary: Reviewed against current AWS documentation; clarified delivery failures, stream destinations, and batch retries.
 tags:
   - aws
   - serverless
@@ -17,9 +19,9 @@ To make this easier to use quickly I'm including a quick reference table for eac
 
 |Retries|DLQ at integration|DLQ at function|Error destination at function|
 |-------|------------------|---------------|-----------------------------|
-| ✅ Up to 2 | ❌ No | ✅ Yes | ✅ Yes |
+| ✅ Up to 2* | ✅ Service dependent | ✅ Yes | ✅ Yes |
 
-I'll do my best to include more information when necessary.
+I'll do my best to include more information when necessary. An asterisk marks a default retry policy explained below the table. In these tables, **DLQ at integration** includes failure storage and destinations on an event source mapping or the source service. **At function** refers to Lambda's asynchronous invocation settings; those settings don't apply to synchronous calls or event source mappings.
 
 ## Asynchronous or Synchronous
 
@@ -29,27 +31,30 @@ There are two ways to invoke a Lambda function. The type of invocation is key to
 
 |Retries|DLQ at integration|DLQ at function|Error destination at function|
 |-------|------------------|---------------|-----------------------------|
-| ✅ Up to 2 | ❌ No | ✅ Yes | ✅ Yes |
+| ✅ Up to 2* | ✅ Service dependent | ✅ Yes | ✅ Yes |
 
 
 
-All [asynchronous invocations](https://docs.aws.amazon.com/lambda/latest/dg/invocation-async.html) will retry a message up to two times (default). You can use a DLQ on the function, and/or an error destination. Asynchronous invocations do not support DLQs at the integration because the integration returns immediately after Lambda has received the request. The requests are placed in an internal queue that is managed by Lambda.
+For [asynchronous invocations](https://docs.aws.amazon.com/lambda/latest/dg/invocation-async-error-handling.html), Lambda queues the event internally and retries **function errors** twice by default, waiting one minute before the first retry and two minutes before the second. You can configure zero, one, or two retries. Throttling and system errors follow a separate backoff policy, with retries for up to six hours by default; the two-retry limit does not apply to those failures. Events can be delivered more than once, so make your handler safe to run again for the same event.
 
-> Lambda manages the function's asynchronous event queue and attempts to retry on errors. If the function returns an error, Lambda attempts to run it two more times, with a one-minute wait between the first two attempts, and two minutes between the second and third attempts. Function errors include errors returned by the function's code and errors returned by the function's runtime, such as timeouts.
+You can configure a function DLQ or an [on-failure destination](https://docs.aws.amazon.com/lambda/latest/dg/invocation-async-retain-records.html) to retain events that exhaust retries or expire. A DLQ receives the original event with error attributes; a destination receives an invocation record with request and response details. DLQs support SQS and SNS. On-failure destinations also support Lambda, EventBridge, and S3.
 
-The following integrations asynchronously invoke your Lambda function.
+There are two different failure points here: **delivery to Lambda** and **processing by your function**. Some sources have their own retries and DLQs for delivery failures, including [EventBridge rule targets](https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-rule-dlq.html) and [SNS subscriptions](https://docs.aws.amazon.com/sns/latest/dg/sns-dead-letter-queues.html). Once Lambda accepts an event, function errors are handled by Lambda's asynchronous retry and failure settings, not by the source's delivery DLQ.
 
-* [CloudWatch Events (aka EventBridge)](https://docs.aws.amazon.com/lambda/latest/dg/services-cloudwatchevents.html)
+The following are examples of integrations that asynchronously invoke your Lambda function. This is not an exhaustive list of every Lambda integration.
+
+* [EventBridge event bus rules (formerly CloudWatch Events)](https://docs.aws.amazon.com/lambda/latest/dg/services-cloudwatchevents.html)
 * [CloudWatch Logs](https://docs.aws.amazon.com/lambda/latest/dg/services-cloudwatchlogs.html)
 * [CloudFormation](https://docs.aws.amazon.com/lambda/latest/dg/services-cloudformation.html)
 * [CodePipeline](https://docs.aws.amazon.com/lambda/latest/dg/services-codepipeline.html)
-* [Cognito (customer sender triggers)](https://docs.aws.amazon.com/cognito/latest/developerguide/cognito-user-identity-pools-working-with-aws-Lambda-triggers.html)
+* [Cognito (custom sender triggers)](https://docs.aws.amazon.com/cognito/latest/developerguide/cognito-user-pools-working-with-lambda-triggers.html)
 * [EC2](https://docs.aws.amazon.com/lambda/latest/dg/services-ec2.html)
 * [IoT](https://docs.aws.amazon.com/lambda/latest/dg/services-iot.html)
-* [IoT Events](https://docs.aws.amazon.com/lambda/latest/dg/services-iotevents.html)
 * [S3](https://docs.aws.amazon.com/lambda/latest/dg/with-s3.html)
 * [SNS](https://docs.aws.amazon.com/lambda/latest/dg/with-sns.html)
-* [Step Functions (asynchronous invoke)](https://docs.aws.amazon.com/lambda/latest/dg/API_Invoke.html)
+* [Step Functions (with `InvocationType: Event`)](https://docs.aws.amazon.com/step-functions/latest/dg/connect-lambda.html)
+
+AWS IoT Events appeared in the original version of this list, but [the service shut down on May 20, 2026](https://docs.aws.amazon.com/general/latest/gr/full_shutdown_services.html).
 
 ### Synchronous Invocations
 
@@ -67,7 +72,7 @@ Here is a list of each integration and how its retries and DLQs work.
 |-------|------------------|---------------|-----------------------------|
 | ✅ Some | ❌ No | ❌ No | ❌ No |
 
-[CLI & SDK](https://docs.aws.amazon.com/lambda/latest/dg/invocation-retries.html) invocations can call your function either synchronously or asynchronously. There are some limited cases where the call will be retried, but exceptions thrown by your code will not lead to a retry.
+[CLI & SDK](https://docs.aws.amazon.com/lambda/latest/dg/invocation-retries.html) invocations can call your function either synchronously or asynchronously. The table describes synchronous calls: SDK retry settings can retry some request failures, but function errors returned in a successful Invoke API response require caller handling. Calls using `InvocationType: Event` follow the asynchronous behavior above after Lambda accepts the event.
 
 #### API Gateway
 
@@ -75,29 +80,33 @@ Here is a list of each integration and how its retries and DLQs work.
 |-------|------------------|---------------|-----------------------------|
 | ❌ None | ❌ No | ❌ No | ❌ No |
 
-[API Gateway](https://docs.aws.amazon.com/lambda/latest/dg/services-apigateway.html) invokes your function synchronously. There are no retries when making calls to your function, and the integration does not support a DLQ.
+[API Gateway](https://docs.aws.amazon.com/lambda/latest/dg/services-apigateway-errors.html) normally invokes your function synchronously. It does not retry Lambda invocations, and the integration does not support a DLQ. REST API non-proxy integrations can also be [configured for asynchronous invocation](https://docs.aws.amazon.com/apigateway/latest/developerguide/set-up-lambda-integration-async.html); those calls follow Lambda's asynchronous retry settings after acceptance.
 
 #### Cognito (except custom sender triggers)
 
 |Retries|DLQ at integration|DLQ at function|Error destination at function|
 |-------|------------------|---------------|-----------------------------|
-| ✅ 2 | ❌ No | ❌ No | ❌ No |
+| ✅ Some retryable failures | ❌ No | ❌ No | ❌ No |
 
-[Cognito](https://docs.aws.amazon.com/cognito/latest/developerguide/cognito-user-identity-pools-working-with-aws-Lambda-triggers.html) invokes your function synchronously except for custom sender triggers.
+[Cognito](https://docs.aws.amazon.com/cognito/latest/developerguide/cognito-user-pools-working-with-lambda-triggers.html) invokes your function synchronously except for custom sender triggers.
 
-> When called, your Lambda function must respond within 5 seconds. If it does not, Amazon Cognito retries the call. After 3 unsuccessful attempts, the function times out.
+The function must respond within five seconds. Cognito may retry eligible calls that do not respond in time, but this is not a blanket guarantee of two retries. Cognito does not retry Invoke errors with HTTP status codes 500–599.
 
 #### DynamoDB Streams
 
 |Retries|DLQ at integration|DLQ at function|Error destination at function|
 |-------|------------------|---------------|-----------------------------|
-| ✅ Until Expired* | ✅ Yes | ❌ No | ❌ No |
+| ✅ Until expiry* | ✅ On mapping | ❌ No | ❌ No |
 
-[DynamoDB Streams](https://docs.aws.amazon.com/lambda/latest/dg/with-ddb.html) invoke your function synchronously in batches. If the function returns an error or times out the entire batch will be retried until the message expires by default. The integration is an [event source mapping](https://docs.aws.amazon.com/lambda/latest/dg/invocation-eventsourcemapping.html), which includes several configuration options to control retries and DLQs. Although the Lambda console does make it seem as though you can configure an error destination, that configuration is really part of the event source mapping.
+[DynamoDB Streams](https://docs.aws.amazon.com/lambda/latest/dg/with-ddb.html) invoke your function synchronously in batches. If the function returns an error or times out the entire batch will be retried until the message expires by default. The integration is an [event source mapping](https://docs.aws.amazon.com/lambda/latest/dg/invocation-eventsourcemapping.html), which includes several configuration options to control retries and failure destinations. The failure destination belongs to the event source mapping, not the function's asynchronous invocation settings.
 
 * BisectBatchOnFunctionError allows you to isolate a single record that is causing a problem. Every error will result in splitting the batch in order to isolate the error. These retries do not count toward the MaximumRetryAttempts.
-* DestinationConfig allows you to send failures to either an SQS queue or an SNS topic.
-* MaximumRetryAttempts controls the number of times a message can fail before being discarded (or sent to a failure destination if configured). The default value is -1, which will retry until the message expires.
+* `DestinationConfig` supports an on-failure destination such as SQS, SNS, or S3. SQS and SNS receive metadata about the failed batch; S3 also retains the invocation payload, which is useful for replay after stream records expire.
+* `MaximumRetryAttempts` controls the number of retries after a function error before the record is discarded (or sent to a failure destination if configured). The default value is -1, which retries until the record expires.
+* `MaximumRecordAgeInSeconds` can bound how long Lambda keeps retrying a record. Source retention still applies.
+* `ReportBatchItemFailures` lets your handler report a failed sequence number so retries resume at the earliest failed record, rather than automatically retrying the whole batch. Enable it on the mapping and return the required response from your code.
+
+DynamoDB Streams retains records for 24 hours. See the current [DynamoDB failure handling and destination guidance](https://docs.aws.amazon.com/lambda/latest/dg/services-dynamodb-errors.html).
 
 #### Elastic Load Balancing - Application Load Balancer
 
@@ -107,25 +116,31 @@ Here is a list of each integration and how its retries and DLQs work.
 
 [Application Load Balancer](https://docs.aws.amazon.com/lambda/latest/dg/services-alb.html) invokes your function synchronously. There are no retries when making calls to your function, and the integration does not support a DLQ.
 
-#### Kinesis Firehose
+<a id="kinesis-firehose"></a>
+
+#### Amazon Data Firehose (formerly Kinesis Firehose)
 
 |Retries|DLQ at integration|DLQ at function|Error destination at function|
 |-------|------------------|---------------|-----------------------------|
-| ✅ User controlled | ❌ No | ❌ No | ❌ No |
+| ✅ User controlled | ✅ S3 failure output | ❌ No | ❌ No |
 
-[Kinesis Firehose](https://docs.aws.amazon.com/firehose/latest/dev/data-transformation.html) calls your function synchronously. There are options within the integration to control the number of retries. There is no option for a DLQ.
+[Amazon Data Firehose](https://docs.aws.amazon.com/firehose/latest/dev/data-transformation.html) calls your function synchronously. You can configure the retry count; the default is three retries for invocation failures such as network timeouts or invocation limits. There is no Lambda DLQ, but Firehose writes unsuccessfully processed records to S3 under `processing-failed`. See [Firehose transformation failure handling](https://docs.aws.amazon.com/firehose/latest/dev/data-transformation-failure-handling.html).
 
 #### Kinesis Streams
 
 |Retries|DLQ at integration|DLQ at function|Error destination at function|
 |-------|------------------|---------------|-----------------------------|
-| ✅ Until Expired* | ✅ Yes | ❌ No | ❌ No |
+| ✅ Until expiry* | ✅ On mapping | ❌ No | ❌ No |
 
-[Kinesis Streams](https://docs.aws.amazon.com/lambda/latest/dg/with-kinesis.html) invoke your function synchronously in batches. If the function returns an error or times out the entire batch will be retried until the message expires by default. The integration is an [event source mapping](https://docs.aws.amazon.com/lambda/latest/dg/invocation-eventsourcemapping.html), which includes several configuration options to control retries and DLQs.
+[Kinesis Streams](https://docs.aws.amazon.com/lambda/latest/dg/with-kinesis.html) invoke your function synchronously in batches. If the function returns an error or times out the entire batch will be retried until the message expires by default. The integration is an [event source mapping](https://docs.aws.amazon.com/lambda/latest/dg/invocation-eventsourcemapping.html), which includes several configuration options to control retries and failure destinations.
 
 * BisectBatchOnFunctionError allows you to isolate a single record that is causing a problem. Every error will result in splitting the batch in order to isolate the error. These retries do not count toward the MaximumRetryAttempts.
-* DestinationConfig allows you to send failures to either an SQS queue or an SNS topic.
-* MaximumRetryAttempts controls the number of times a message can fail before being discarded (or sent to a failure destination if configured). The default value is -1, which will retry until the message expires.
+* `DestinationConfig` supports an on-failure destination such as SQS, SNS, or S3. SQS and SNS receive metadata about the failed batch; S3 also retains the invocation payload, which is useful for replay after stream records expire.
+* `MaximumRetryAttempts` controls the number of retries after a function error before the record is discarded (or sent to a failure destination if configured). The default value is -1, which retries until the record expires.
+* `MaximumRecordAgeInSeconds` can bound how long Lambda keeps retrying a record. Source retention still applies.
+* `ReportBatchItemFailures` lets your handler report a failed sequence number so retries resume at the earliest failed record, rather than automatically retrying the whole batch. Enable it on the mapping and return the required response from your code.
+
+Kinesis retention is configured on the stream. See the [mapping parameters](https://docs.aws.amazon.com/lambda/latest/dg/services-kinesis-parameters.html) and [failure destination guidance](https://docs.aws.amazon.com/lambda/latest/dg/kinesis-on-failure-destination.html).
 
 #### Lex
 
@@ -133,15 +148,15 @@ Here is a list of each integration and how its retries and DLQs work.
 |-------|------------------|---------------|-----------------------------|
 | ❌ None | ❌ No | ❌ No | ❌ No |
 
-[Lex](https://docs.aws.amazon.com/lambda/latest/dg/services-lex.html) invokes your function synchronously. There are no retries when making calls to your function, and the integration does not support a DLQ.
+[Lex V2](https://docs.aws.amazon.com/lexv2/latest/dg/lambda.html) invokes your function synchronously. There are no retries when making calls to your function, and the integration does not support a DLQ.
 
 #### Amazon MQ
 
 |Retries|DLQ at integration|DLQ at function|Error destination at function|
 |-------|------------------|---------------|-----------------------------|
-| ❌ None | ❌ No | ❌ No | ❌ No |
+| ✅ Until success or expiry | ✅ Broker dependent | ❌ No | ❌ No |
 
-[Amazon MQ](https://docs.aws.amazon.com/lambda/latest/dg/with-mq.html) invokes your function synchronously. The integration is an [event source mapping](https://docs.aws.amazon.com/lambda/latest/dg/invocation-eventsourcemapping.html), but does not include any settings for DLQ or retries. Those can be handled within [ActiveMQ](https://activemq.apache.org/message-redelivery-and-dlq-handling) itself.
+[Amazon MQ](https://docs.aws.amazon.com/lambda/latest/dg/with-mq.html) invokes your function synchronously through an event source mapping. If a batch fails, Lambda retries the whole batch until it succeeds or the messages expire. The mapping does not expose the stream-style retry limits or on-failure destinations. Broker dead-letter behavior is configured separately; do not assume a broker DLQ replaces Lambda's batch retry handling.
 
 #### S3 Batch
 
@@ -155,16 +170,18 @@ Here is a list of each integration and how its retries and DLQs work.
 
 |Retries|DLQ at integration|DLQ at function|Error destination at function|
 |-------|------------------|---------------|-----------------------------|
-| ✅ Configured in SQS | ❌ No | ❌ No | ❌ No |
+| ✅ Configured in SQS | ✅ On source queue | ❌ No | ❌ No |
 
-[SQS](https://docs.aws.amazon.com/lambda/latest/dg/with-sqs.html) invokes your function synchronously. The integration is an [event source mapping](https://docs.aws.amazon.com/lambda/latest/dg/invocation-eventsourcemapping.html), however, no DLQ or retry options are available on the integration itself. Instead, you configure a redrive policy on the queue itself. This policy controls how many times a message can be received before being discarded or sent to a DLQ.
+[SQS](https://docs.aws.amazon.com/lambda/latest/dg/with-sqs.html) invokes your function synchronously through an event source mapping. Configure a redrive policy on the **source queue**, with a DLQ and `maxReceiveCount`. Failed messages become visible again after the visibility timeout and can be received again; the redrive policy moves repeatedly received messages to the DLQ. Without a DLQ, messages remain subject to the queue's retention period rather than being discarded at a configured retry count.
 
-SQS also handles throttling in a rather unique way. Because the queue management is handled by Lambda it often will request more than your function can process. When this happens, your message will be tried again until the time remaining on the message timeout is less than the function timeout. At that point the message will be allowed to timeout, allowing the message to be retried or discarded based on your redrive policy. These retries do not count toward the message delivery count.
+By default, a failed batch makes even successfully processed messages available again. Enable `ReportBatchItemFailures` on the mapping and return failed message IDs from your handler to retry only those messages. For FIFO queues, stop after the first failure and report failed and unprocessed messages to preserve ordering. See [SQS error handling and partial batch responses](https://docs.aws.amazon.com/lambda/latest/dg/services-sqs-errorhandling.html).
+
+Lambda backs off when function errors or throttling occur. Throttled invocations are retried within the visibility timeout; subsequent receives and the queue's redrive policy govern further attempts. These are separate from Lambda's asynchronous two-retry setting.
 
 #### Step Functions (synchronous invoke)
 
 |Retries|DLQ at integration|DLQ at function|Error destination at function|
 |-------|------------------|---------------|-----------------------------|
-| ✅ Controlled in retry configuration | ✅ Controlled as a state | ❌ No | ❌ No |
+| ✅ Controlled in retry configuration | ✅ Explicit failure-handling state | ❌ No | ❌ No |
 
-[Step Functions](https://docs.aws.amazon.com/lambda/latest/dg/API_Invoke.html) can invoke a Lambda synchronously. When doing so you can use the [retry](https://states-language.net/spec.html#retrying-after-error) setting to control the retries. Any error logic can be handled in the state machine using the [catch](https://states-language.net/spec.html#fallback-states) setting and sending the message to an SQS queue or SNS topic within the state machine itself.
+[Step Functions](https://docs.aws.amazon.com/step-functions/latest/dg/connect-lambda.html) can invoke a Lambda synchronously. When doing so you can use the [retry](https://states-language.net/spec.html#retrying-after-error) setting to control the retries. Any error logic can be handled in the state machine using the [catch](https://states-language.net/spec.html#fallback-states) setting and sending the message to an SQS queue or SNS topic within the state machine itself.

@@ -4,7 +4,22 @@ You can use the [editor on GitHub](https://github.com/jasonwadsworth/jasonwadswo
 
 Whenever you commit to this repository, GitHub Pages will run [Jekyll](https://jekyllrb.com/) to rebuild the pages in your site, from the content in your Markdown files.
 
-### Markdown
+### Updating an existing post
+
+Keep its filename and original publication date to preserve its URL and history.
+After reviewing and updating the content, add these front matter fields:
+
+```yaml
+last_modified_at: 2026-09-25
+update_summary: Briefly describe what was reviewed or changed.
+```
+
+Use the actual review date, not an automatically advancing date. Updated posts
+show both dates on the article and blog list. The three most recently updated
+posts also appear above the chronological list. `last_modified_at` supplies the
+update date for the sitemap and feed plugins as well as article metadata.
+
+### Markdown syntax
 
 Markdown is a lightweight and easy-to-use syntax for styling your writing. It includes conventions for
 

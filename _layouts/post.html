@@ -4,12 +4,18 @@ layout: default
 
 <article class="post">
     <p>&nbsp;</p>
+    {% if page.last_modified_at %}
+    <aside class="post-update" aria-label="Article update">
+        <div class="date">{% include post-dates.html post=page %}</div>
+        {% if page.update_summary %}<p>{{ page.update_summary | escape }}</p>{% endif %}
+    </aside>
+    {% endif %}
     <div class="entry">
         {{ content }}
     </div>
 
     <div class="date">
-        Written on {{ page.date | date: "%B %e, %Y" }}
+        {% include post-dates.html post=page %}
     </div>
 
     {% include disqus.html %}

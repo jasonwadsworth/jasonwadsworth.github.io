@@ -1,0 +1,6 @@
+{% if include.post.last_modified_at %}
+<span class="updated-date">Updated <time datetime="{{ include.post.last_modified_at | date_to_xmlschema }}">{{ include.post.last_modified_at | date: "%B %-d, %Y" }}</time></span>
+<span>Originally published <time datetime="{{ include.post.date | date_to_xmlschema }}">{{ include.post.date | date: "%B %-d, %Y" }}</time></span>
+{% else %}
+Written on <time datetime="{{ include.post.date | date_to_xmlschema }}">{{ include.post.date | date: "%B %-d, %Y" }}</time>
+{% endif %}
